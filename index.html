@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ping Pong V0</title>
+    <style>
+      body {
+        margin: 0;
+        background: #222;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        height: 100vh;
+        font-family: monospace;
+        color: #fff;
+      }
+      canvas {
+        border: 2px solid #fff;
+        background: #000;
+      }
+      #ui {
+        position: absolute;
+        top: 10px;
+        left: 50%;
+        transform: translateX(-50%);
+        font-size: 18px;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <div>
+        Player: <span id="playerScore">0</span> | AI:
+        <span id="aiScore">0</span>
+      </div>
+    </div>
+    <canvas id="canvas" width="600" height="400"></canvas>
+    <script>
+      const canvas = document.getElementById("canvas");
+      const ctx = canvas.getContext("2d");
+      const playerScoreEl = document.getElementById("playerScore");
+      const aiScoreEl = document.getElementById("aiScore");
+
+      // Game state
+      let playerScore = 0;
+      let aiScore = 0;
+      let gameOver = false;
+      const winningScore = 5;
+
+      // Paddle dimensions
+      const paddleWidth = 10;
+      const paddleHeight = 80;
+      const paddleSpeed = 4;
+
+      // Player paddle (left)
+      const player = {
+        x: 20,
+        y: (canvas.height - paddleHeight) / 2,
+        width: paddleWidth,
+        height: paddleHeight,
+        score: 0,
+      };
+
+      // AI paddle (right)
+      const ai = {
+        x: canvas.width - 30,
+        y: (canvas.height - paddleHeight) / 2,
+        width: paddleWidth,
+        height: paddleHeight,
+        score: 0,
+      };
+
+      // Ball
+      const ball = {
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+        width: 10,
+        height: 10,
+        dx: 3,
+        dy: 3,
+        speed: 3,
+      };
+
+      // Input
+      const keys = {};
+      document.addEventListener("keydown", (e) => {
+        keys[e.key] = true;
+      });
+      document.addEventListener("keyup", (e) => {
+        keys[e.key] = false;
+      });
+
+      // Update player
+      function updatePlayer() {
+        if (keys["w"] || keys["W"] || keys["ArrowUp"])
+          player.y = Math.max(0, player.y - paddleSpeed);
+        if (keys["s"] || keys["S"] || keys["ArrowDown"])
+          player.y = Math.min(
+            canvas.height - paddleHeight,
+            player.y + paddleSpeed
+          );
+      }
+
+      // Simple AI: follow ball with some delay
+      function updateAI() {
+        const targetY = ball.y - paddleHeight / 2;
+        if (ai.y < targetY)
+          ai.y = Math.min(
+            canvas.height - paddleHeight,
+            ai.y + paddleSpeed * 0.8
+          );
+        if (ai.y > targetY) ai.y = Math.max(0, ai.y - paddleSpeed * 0.8);
+      }
+
+      // Ball movement and collisions
+      function updateBall() {
+        ball.x += ball.dx;
+        ball.y += ball.dy;
+
+        // Wall bounces
+        if (ball.y <= 0 || ball.y >= canvas.height - ball.height)
+          ball.dy = -ball.dy;
+
+        // Paddle collisions
+        if (
+          ball.x <= player.x + player.width &&
+          ball.x + ball.width >= player.x &&
+          ball.y <= player.y + player.height &&
+          ball.y + player.height >= player.y
+        ) {
+          ball.dx = -ball.dx;
+          ball.dx *= 1.05; // Slight speed ramp
+        }
+        if (
+          ball.x <= ai.x + ai.width &&
+          ball.x + ball.width >= ai.x &&
+          ball.y <= ai.y + ai.height &&
+          ball.y + ai.height >= ai.y
+        ) {
+          ball.dx = -ball.dx;
+          ball.dx *= 1.05;
+        }
+
+        // Scoring
+        if (ball.x < 0) {
+          aiScore++;
+          resetBall();
+        }
+        if (ball.x > canvas.width) {
+          playerScore++;
+          resetBall();
+        }
+      }
+
+      function resetBall() {
+        ball.x = canvas.width / 2;
+        ball.y = canvas.height / 2;
+        ball.dx = -ball.dx;
+        ball.dy = Math.random() * 6 - 3; // Random vertical start
+      }
+
+      // Draw everything
+      function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Table lines
+        ctx.strokeStyle = "#fff";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(canvas.width / 2, 0);
+        ctx.lineTo(canvas.width / 2, canvas.height);
+        ctx.stroke();
+
+        // Dotted center line
+        for (let i = 0; i < canvas.height; i += 20) {
+          ctx.fillRect(canvas.width / 2 - 1, i, 2, 10);
+        }
+
+        // Paddles
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+        ctx.fillRect(ai.x, ai.y, ai.width, ai.height);
+
+        // Ball
+        ctx.fillRect(ball.x, ball.y, ball.width, ball.height);
+      }
+
+      // Game loop
+      function gameLoop() {
+        if (gameOver) {
+          ctx.fillStyle = "#fff";
+          ctx.font = "30px monospace";
+          ctx.textAlign = "center";
+          const winner = playerScore >= winningScore ? "Player" : "AI";
+          ctx.fillText(
+            `${winner} Wins! ${playerScore}-${aiScore}`,
+            canvas.width / 2,
+            canvas.height / 2
+          );
+          ctx.fillText(
+            "Refresh to restart",
+            canvas.width / 2,
+            canvas.height / 2 + 40
+          );
+          return;
+        }
+
+        updatePlayer();
+        updateAI();
+        updateBall();
+        draw();
+
+        playerScoreEl.textContent = playerScore;
+        aiScoreEl.textContent = aiScore;
+
+        if (playerScore >= winningScore || aiScore >= winningScore)
+          gameOver = true;
+
+        requestAnimationFrame(gameLoop);
+      }
+
+      // Start game
+      resetBall();
+      gameLoop();
+    </script>
+  </body>
+</html>

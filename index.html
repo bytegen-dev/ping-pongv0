@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Ping Pong V0</title>
+    <title>Nokia Ping Pong Clone</title>
     <style>
       body {
         margin: 0;
@@ -16,63 +16,135 @@
         font-family: monospace;
         color: #fff;
       }
+      #header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        width: 400px;
+        padding: 10px 0;
+        border-bottom: 1px solid #fff;
+        margin-bottom: 10px;
+      }
+      #score {
+        font-size: 18px;
+      }
+      #controls {
+        display: flex;
+        gap: 10px;
+      }
+      button {
+        background: #444;
+        color: #fff;
+        border: 1px solid #fff;
+        padding: 8px 12px;
+        font-size: 16px;
+        font-family: monospace;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      button:active {
+        background: #666;
+      }
       canvas {
         border: 2px solid #fff;
         background: #000;
         touch-action: none;
-      } /* Prevent default touch behaviors */
-      #ui {
+        position: relative;
+      }
+      #pause-overlay {
         position: absolute;
-        top: 10px;
-        left: 50%;
-        transform: translateX(-50%);
-        font-size: 18px;
-        text-align: center;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.7);
+        display: none;
+        justify-content: center;
+        align-items: center;
+        font-size: 48px;
+        font-weight: bold;
         z-index: 10;
       }
-      #joystick-container {
+      #pause-overlay.show {
+        display: flex;
+      }
+      #confirm-dialog {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: #333;
+        border: 2px solid #fff;
+        padding: 20px;
+        display: none;
+        z-index: 20;
+        text-align: center;
+        font-family: monospace;
+      }
+      #confirm-dialog button {
+        margin: 0 5px;
+        padding: 5px 10px;
+      }
+      #movement-controls {
+        display: flex;
+        justify-content: space-around;
         width: 400px;
-        height: 100px;
-        position: relative;
         margin-top: 10px;
-      } /* Match table width */
+      }
     </style>
   </head>
   <body>
-    <div id="ui">
-      <div>
+    <div id="header">
+      <div id="score">
         Player: <span id="playerScore">0</span> | AI:
         <span id="aiScore">0</span>
       </div>
-      <div style="font-size: 12px">
-        Drag anywhere below to move paddle (or use A/D keys)
+      <div id="controls">
+        <button id="pauseBtn" title="Pause">⏸️</button>
+        <button id="restartBtn" title="Restart">🔄</button>
       </div>
     </div>
-    <canvas id="canvas" width="400" height="600"></canvas>
-    <!-- Vertical table -->
-    <div id="joystick-container">
-      <canvas
-        id="joystick-canvas"
-        width="400"
-        height="100"
-        style="position: absolute; left: 0; top: 0; background: #333"
-      ></canvas>
+    <div style="position: relative">
+      <canvas id="canvas" width="400" height="600"></canvas>
+      <div id="pause-overlay">PAUSED</div>
+    </div>
+    <div id="confirm-dialog">
+      <p>Restart the game?</p>
+      <button id="confirmYes">Yes</button>
+      <button id="confirmNo">No</button>
+    </div>
+    <div id="movement-controls">
+      <button id="leftMovementBtn">← Left</button>
+      <button id="rightMovementBtn">Right →</button>
     </div>
     <script>
       const canvas = document.getElementById("canvas");
       const ctx = canvas.getContext("2d");
-      const joystickCanvas = document.getElementById("joystick-canvas");
-      const joystickCtx = joystickCanvas.getContext("2d");
       const playerScoreEl = document.getElementById("playerScore");
       const aiScoreEl = document.getElementById("aiScore");
+      const pauseBtn = document.getElementById("pauseBtn");
+      const restartBtn = document.getElementById("restartBtn");
+      const pauseOverlay = document.getElementById("pause-overlay");
+      const confirmDialog = document.getElementById("confirm-dialog");
+      const confirmYes = document.getElementById("confirmYes");
+      const confirmNo = document.getElementById("confirmNo");
+      const leftMovementBtn = document.getElementById("leftMovementBtn");
+      const rightMovementBtn = document.getElementById("rightMovementBtn");
 
       // Game state
       let playerScore = 0;
       let aiScore = 0;
       let gameOver = false;
+      let paused = false;
+      let scoreDelayFrames = 0;
+      let needsReset = false;
+      let lastScorer = null;
+      let isWinningScore = false;
       const winningScore = 5;
+      const scoreDelayDuration = 60; // ~1 second at 60fps
+      const baseSpeed = 3;
 
-      // Paddle dimensions (horizontal for vertical table)
+      // Paddle dimensions
       const paddleWidth = 80;
       const paddleHeight = 10;
       const paddleSpeed = 4;
@@ -101,23 +173,15 @@
         y: canvas.height / 2,
         width: 10,
         height: 10,
-        dx: 3,
-        dy: -3,
-        speed: 3,
+        dx: baseSpeed,
+        dy: -baseSpeed,
       };
 
-      // Joystick setup (no threshold: full canvas activation)
-      const joystick = {
-        x: joystickCanvas.width / 2, // 200
-        y: joystickCanvas.height / 2, // 50
-        knobRadius: 20,
-        knobX: 0,
-        knobY: 0,
-        active: false,
-        maxOffset: 150, // Clamp drag range
-      };
+      // Button states
+      let leftPressed = false;
+      let rightPressed = false;
 
-      // Input: Keys (A/D or arrows)
+      // Input: Keys
       const keys = {};
       document.addEventListener("keydown", (e) => {
         keys[e.key] = true;
@@ -126,88 +190,103 @@
         keys[e.key] = false;
       });
 
-      // Mouse events for joystick (full canvas activation)
-      let isDragging = false;
-      joystickCanvas.addEventListener("mousedown", onDragStart);
-      joystickCanvas.addEventListener("mousemove", onDragMove);
-      joystickCanvas.addEventListener("mouseup", onDragEnd);
-      joystickCanvas.addEventListener("mouseleave", onDragEnd);
+      // Button events for movement
+      function addButtonEvents(btn, isLeft) {
+        btn.addEventListener("mousedown", (e) => {
+          if (isLeft) leftPressed = true;
+          else rightPressed = true;
+          e.preventDefault();
+        });
+        document.addEventListener("mouseup", (e) => {
+          leftPressed = false;
+          rightPressed = false;
+        });
 
-      // Touch events
-      joystickCanvas.addEventListener("touchstart", onTouchStart, {
-        passive: false,
+        btn.addEventListener(
+          "touchstart",
+          (e) => {
+            if (isLeft) leftPressed = true;
+            else rightPressed = true;
+            e.preventDefault();
+          },
+          { passive: false }
+        );
+        document.addEventListener(
+          "touchend",
+          (e) => {
+            leftPressed = false;
+            rightPressed = false;
+          },
+          { passive: false }
+        );
+      }
+
+      addButtonEvents(leftMovementBtn, true);
+      addButtonEvents(rightMovementBtn, false);
+
+      // Pause toggle
+      pauseBtn.addEventListener("click", () => {
+        paused = !paused;
+        pauseOverlay.classList.toggle("show");
+        pauseBtn.textContent = paused ? "▶️" : "⏸️";
       });
-      joystickCanvas.addEventListener("touchmove", onTouchMove, {
-        passive: false,
+
+      // Restart confirmation
+      restartBtn.addEventListener("click", () => {
+        confirmDialog.style.display = "block";
       });
-      joystickCanvas.addEventListener("touchend", onTouchEnd);
+      confirmYes.addEventListener("click", () => {
+        confirmDialog.style.display = "none";
+        resetGame();
+      });
+      confirmNo.addEventListener("click", () => {
+        confirmDialog.style.display = "none";
+      });
 
-      function getEventPos(e, targetCanvas = joystickCanvas) {
-        const rect = targetCanvas.getBoundingClientRect();
-        const clientX = e.clientX || (e.touches && e.touches[0].clientX);
-        const clientY = e.clientY || (e.touches && e.touches[0].clientY);
-        return {
-          x: clientX - rect.left,
-          y: clientY - rect.top,
-        };
+      // Close dialog on outside click
+      confirmDialog.addEventListener("click", (e) => {
+        if (e.target === confirmDialog) confirmDialog.style.display = "none";
+      });
+
+      function resetGame() {
+        playerScore = 0;
+        aiScore = 0;
+        gameOver = false;
+        paused = false;
+        pauseOverlay.classList.remove("show");
+        pauseBtn.textContent = "⏸️";
+        player.x = (canvas.width - paddleWidth) / 2;
+        ai.x = (canvas.width - paddleWidth) / 2;
+        ball.x = canvas.width / 2;
+        ball.y = canvas.height / 2;
+        ball.dx = baseSpeed;
+        ball.dy = -baseSpeed;
+        scoreDelayFrames = 0;
+        needsReset = false;
+        lastScorer = null;
+        isWinningScore = false;
       }
 
-      function onDragStart(e) {
-        // No threshold: activate on any click in canvas
-        joystick.active = true;
-        const pos = getEventPos(e);
-        updateKnobPos(pos.x, pos.y);
-        isDragging = true;
-        e.preventDefault();
+      function customResetBall() {
+        const paddleX =
+          lastScorer === "player"
+            ? ai.x + paddleWidth / 2
+            : player.x + paddleWidth / 2;
+        ball.x = paddleX - ball.width / 2; // Center on paddle
+        ball.y =
+          lastScorer === "player"
+            ? ai.y + paddleHeight
+            : player.y - ball.height;
+        ball.dx = (Math.random() - 0.5) * (baseSpeed * 2); // Random horizontal angle, up to baseSpeed * 2
+        ball.dy = lastScorer === "player" ? baseSpeed : -baseSpeed; // Towards opponent
       }
 
-      function onDragMove(e) {
-        if (!joystick.active) return;
-        const pos = getEventPos(e);
-        updateKnobPos(pos.x, pos.y);
-        e.preventDefault();
-      }
-
-      function onDragEnd(e) {
-        if (!joystick.active) return;
-        joystick.active = false;
-        joystick.knobX = 0;
-        joystick.knobY = 0;
-        isDragging = false;
-        e.preventDefault();
-      }
-
-      function onTouchStart(e) {
-        onDragStart(e);
-      }
-
-      function onTouchMove(e) {
-        onDragMove(e);
-      }
-
-      function onTouchEnd(e) {
-        onDragEnd(e);
-      }
-
-      function updateKnobPos(mouseX, mouseY) {
-        let dx = mouseX - joystick.x;
-        let dy = mouseY - joystick.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist > joystick.maxOffset) {
-          dx = (dx / dist) * joystick.maxOffset;
-          dy = (dy / dist) * joystick.maxOffset;
-        }
-        joystick.knobX = dx;
-        joystick.knobY = dy;
-      }
-
-      // Update player (horizontal, with sensitivity)
+      // Update player
       function updatePlayer() {
         let dx = 0;
 
-        if (joystick.active) {
-          dx = joystick.knobX * 0.15; // Keeps sensitivity
-        }
+        if (leftPressed) dx -= paddleSpeed;
+        if (rightPressed) dx += paddleSpeed;
 
         if (keys["a"] || keys["A"] || keys["ArrowLeft"]) dx -= paddleSpeed;
         if (keys["d"] || keys["D"] || keys["ArrowRight"]) dx += paddleSpeed;
@@ -216,7 +295,7 @@
         player.x = Math.max(0, Math.min(canvas.width - paddleWidth, player.x));
       }
 
-      // AI update
+      // Update AI
       function updateAI() {
         const targetX = ball.x - paddleWidth / 2;
         if (ai.x < targetX)
@@ -224,8 +303,13 @@
         if (ai.x > targetX) ai.x = Math.max(0, ai.x - paddleSpeed * 0.8);
       }
 
-      // Ball update
+      // Update ball
       function updateBall() {
+        if (scoreDelayFrames > 0) {
+          scoreDelayFrames--;
+          return;
+        }
+
         ball.x += ball.dx;
         ball.y += ball.dy;
 
@@ -252,20 +336,27 @@
         }
 
         if (ball.y < 0) {
+          ball.y = -ball.height; // Clamp to edge
           playerScore++;
-          resetBall();
+          if (playerScore >= winningScore) {
+            isWinningScore = true;
+          } else {
+            lastScorer = "player";
+            needsReset = true;
+          }
+          scoreDelayFrames = scoreDelayDuration;
         }
         if (ball.y > canvas.height) {
+          ball.y = canvas.height;
           aiScore++;
-          resetBall();
+          if (aiScore >= winningScore) {
+            isWinningScore = true;
+          } else {
+            lastScorer = "ai";
+            needsReset = true;
+          }
+          scoreDelayFrames = scoreDelayDuration;
         }
-      }
-
-      function resetBall() {
-        ball.x = canvas.width / 2;
-        ball.y = canvas.height / 2;
-        ball.dy = -ball.dy;
-        ball.dx = Math.random() * 6 - 3;
       }
 
       // Draw table
@@ -291,47 +382,25 @@
         ctx.fillRect(player.x, player.y, player.width, player.height);
         ctx.fillRect(ai.x, ai.y, ai.width, ai.height);
 
-        ctx.fillRect(ball.x, ball.y, ball.width, ball.height);
-      }
+        if (ball.y >= 0 && ball.y <= canvas.height) {
+          // Only draw if on screen
+          ctx.fillRect(ball.x, ball.y, ball.width, ball.height);
+        }
 
-      // Draw Joystick (no outer border/stroke)
-      function drawJoystick() {
-        joystickCtx.clearRect(
-          0,
-          0,
-          joystickCanvas.width,
-          joystickCanvas.height
-        );
-
-        const alpha = joystick.active ? 1 : 0.3;
-        joystickCtx.globalAlpha = alpha;
-        // No outer stroke/border
-        joystickCtx.fillStyle = "#444";
-        joystickCtx.beginPath();
-        joystickCtx.arc(
-          joystick.x,
-          joystick.y,
-          joystick.maxOffset,
-          0,
-          Math.PI * 2
-        );
-        joystickCtx.fill();
-        joystickCtx.globalAlpha = 1;
-        joystickCtx.fillStyle = "#fff";
-        joystickCtx.beginPath();
-        joystickCtx.arc(
-          joystick.x + joystick.knobX,
-          joystick.y + joystick.knobY,
-          joystick.knobRadius,
-          0,
-          Math.PI * 2
-        );
-        joystickCtx.fill();
-        joystickCtx.globalAlpha = 1;
+        if (paused) {
+          ctx.fillStyle = "rgba(0,0,0,0.5)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = "#fff";
+          ctx.font = "48px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText("PAUSED", canvas.width / 2, canvas.height / 2);
+        }
       }
 
       // Game loop
       function gameLoop() {
+        drawTable();
+
         if (gameOver) {
           ctx.fillStyle = "#fff";
           ctx.font = "30px monospace";
@@ -343,30 +412,42 @@
             canvas.height / 2
           );
           ctx.fillText(
-            "Refresh to restart",
+            "Click Restart to play again",
             canvas.width / 2,
             canvas.height / 2 + 40
           );
+          requestAnimationFrame(gameLoop);
+          return;
+        }
+
+        if (paused) {
+          requestAnimationFrame(gameLoop);
           return;
         }
 
         updatePlayer();
         updateAI();
         updateBall();
-        drawTable();
-        drawJoystick();
+
+        // Handle post-delay reset
+        if (scoreDelayFrames === 0) {
+          if (needsReset) {
+            customResetBall();
+            needsReset = false;
+          }
+          if (playerScore >= winningScore || aiScore >= winningScore) {
+            gameOver = true;
+          }
+        }
 
         playerScoreEl.textContent = playerScore;
         aiScoreEl.textContent = aiScore;
-
-        if (playerScore >= winningScore || aiScore >= winningScore)
-          gameOver = true;
 
         requestAnimationFrame(gameLoop);
       }
 
       // Start
-      resetBall();
+      resetGame();
       gameLoop();
     </script>
   </body>

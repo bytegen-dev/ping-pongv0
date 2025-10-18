@@ -9,6 +9,7 @@
         margin: 0;
         background: #222;
         display: flex;
+        flex-direction: column;
         justify-content: center;
         align-items: center;
         height: 100vh;
@@ -18,7 +19,8 @@
       canvas {
         border: 2px solid #fff;
         background: #000;
-      }
+        touch-action: none;
+      } /* Prevent default touch behaviors */
       #ui {
         position: absolute;
         top: 10px;
@@ -26,7 +28,14 @@
         transform: translateX(-50%);
         font-size: 18px;
         text-align: center;
+        z-index: 10;
       }
+      #joystick-container {
+        width: 400px;
+        height: 100px;
+        position: relative;
+        margin-top: 10px;
+      } /* Match table width */
     </style>
   </head>
   <body>
@@ -35,11 +44,25 @@
         Player: <span id="playerScore">0</span> | AI:
         <span id="aiScore">0</span>
       </div>
+      <div style="font-size: 12px">
+        Drag anywhere below to move paddle (or use A/D keys)
+      </div>
     </div>
-    <canvas id="canvas" width="600" height="400"></canvas>
+    <canvas id="canvas" width="400" height="600"></canvas>
+    <!-- Vertical table -->
+    <div id="joystick-container">
+      <canvas
+        id="joystick-canvas"
+        width="400"
+        height="100"
+        style="position: absolute; left: 0; top: 0; background: #333"
+      ></canvas>
+    </div>
     <script>
       const canvas = document.getElementById("canvas");
       const ctx = canvas.getContext("2d");
+      const joystickCanvas = document.getElementById("joystick-canvas");
+      const joystickCtx = joystickCanvas.getContext("2d");
       const playerScoreEl = document.getElementById("playerScore");
       const aiScoreEl = document.getElementById("aiScore");
 
@@ -49,24 +72,24 @@
       let gameOver = false;
       const winningScore = 5;
 
-      // Paddle dimensions
-      const paddleWidth = 10;
-      const paddleHeight = 80;
+      // Paddle dimensions (horizontal for vertical table)
+      const paddleWidth = 80;
+      const paddleHeight = 10;
       const paddleSpeed = 4;
 
-      // Player paddle (left)
+      // Player paddle (bottom)
       const player = {
-        x: 20,
-        y: (canvas.height - paddleHeight) / 2,
+        x: (canvas.width - paddleWidth) / 2,
+        y: canvas.height - 30,
         width: paddleWidth,
         height: paddleHeight,
         score: 0,
       };
 
-      // AI paddle (right)
+      // AI paddle (top)
       const ai = {
-        x: canvas.width - 30,
-        y: (canvas.height - paddleHeight) / 2,
+        x: (canvas.width - paddleWidth) / 2,
+        y: 20,
         width: paddleWidth,
         height: paddleHeight,
         score: 0,
@@ -79,11 +102,22 @@
         width: 10,
         height: 10,
         dx: 3,
-        dy: 3,
+        dy: -3,
         speed: 3,
       };
 
-      // Input
+      // Joystick setup (no threshold: full canvas activation)
+      const joystick = {
+        x: joystickCanvas.width / 2, // 200
+        y: joystickCanvas.height / 2, // 50
+        knobRadius: 20,
+        knobX: 0,
+        knobY: 0,
+        active: false,
+        maxOffset: 150, // Clamp drag range
+      };
+
+      // Input: Keys (A/D or arrows)
       const keys = {};
       document.addEventListener("keydown", (e) => {
         keys[e.key] = true;
@@ -92,64 +126,137 @@
         keys[e.key] = false;
       });
 
-      // Update player
+      // Mouse events for joystick (full canvas activation)
+      let isDragging = false;
+      joystickCanvas.addEventListener("mousedown", onDragStart);
+      joystickCanvas.addEventListener("mousemove", onDragMove);
+      joystickCanvas.addEventListener("mouseup", onDragEnd);
+      joystickCanvas.addEventListener("mouseleave", onDragEnd);
+
+      // Touch events
+      joystickCanvas.addEventListener("touchstart", onTouchStart, {
+        passive: false,
+      });
+      joystickCanvas.addEventListener("touchmove", onTouchMove, {
+        passive: false,
+      });
+      joystickCanvas.addEventListener("touchend", onTouchEnd);
+
+      function getEventPos(e, targetCanvas = joystickCanvas) {
+        const rect = targetCanvas.getBoundingClientRect();
+        const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+        const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+        return {
+          x: clientX - rect.left,
+          y: clientY - rect.top,
+        };
+      }
+
+      function onDragStart(e) {
+        // No threshold: activate on any click in canvas
+        joystick.active = true;
+        const pos = getEventPos(e);
+        updateKnobPos(pos.x, pos.y);
+        isDragging = true;
+        e.preventDefault();
+      }
+
+      function onDragMove(e) {
+        if (!joystick.active) return;
+        const pos = getEventPos(e);
+        updateKnobPos(pos.x, pos.y);
+        e.preventDefault();
+      }
+
+      function onDragEnd(e) {
+        if (!joystick.active) return;
+        joystick.active = false;
+        joystick.knobX = 0;
+        joystick.knobY = 0;
+        isDragging = false;
+        e.preventDefault();
+      }
+
+      function onTouchStart(e) {
+        onDragStart(e);
+      }
+
+      function onTouchMove(e) {
+        onDragMove(e);
+      }
+
+      function onTouchEnd(e) {
+        onDragEnd(e);
+      }
+
+      function updateKnobPos(mouseX, mouseY) {
+        let dx = mouseX - joystick.x;
+        let dy = mouseY - joystick.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > joystick.maxOffset) {
+          dx = (dx / dist) * joystick.maxOffset;
+          dy = (dy / dist) * joystick.maxOffset;
+        }
+        joystick.knobX = dx;
+        joystick.knobY = dy;
+      }
+
+      // Update player (horizontal, with sensitivity)
       function updatePlayer() {
-        if (keys["w"] || keys["W"] || keys["ArrowUp"])
-          player.y = Math.max(0, player.y - paddleSpeed);
-        if (keys["s"] || keys["S"] || keys["ArrowDown"])
-          player.y = Math.min(
-            canvas.height - paddleHeight,
-            player.y + paddleSpeed
-          );
+        let dx = 0;
+
+        if (joystick.active) {
+          dx = joystick.knobX * 0.15; // Keeps sensitivity
+        }
+
+        if (keys["a"] || keys["A"] || keys["ArrowLeft"]) dx -= paddleSpeed;
+        if (keys["d"] || keys["D"] || keys["ArrowRight"]) dx += paddleSpeed;
+
+        player.x += dx;
+        player.x = Math.max(0, Math.min(canvas.width - paddleWidth, player.x));
       }
 
-      // Simple AI: follow ball with some delay
+      // AI update
       function updateAI() {
-        const targetY = ball.y - paddleHeight / 2;
-        if (ai.y < targetY)
-          ai.y = Math.min(
-            canvas.height - paddleHeight,
-            ai.y + paddleSpeed * 0.8
-          );
-        if (ai.y > targetY) ai.y = Math.max(0, ai.y - paddleSpeed * 0.8);
+        const targetX = ball.x - paddleWidth / 2;
+        if (ai.x < targetX)
+          ai.x = Math.min(canvas.width - paddleWidth, ai.x + paddleSpeed * 0.8);
+        if (ai.x > targetX) ai.x = Math.max(0, ai.x - paddleSpeed * 0.8);
       }
 
-      // Ball movement and collisions
+      // Ball update
       function updateBall() {
         ball.x += ball.dx;
         ball.y += ball.dy;
 
-        // Wall bounces
-        if (ball.y <= 0 || ball.y >= canvas.height - ball.height)
-          ball.dy = -ball.dy;
-
-        // Paddle collisions
-        if (
-          ball.x <= player.x + player.width &&
-          ball.x + ball.width >= player.x &&
-          ball.y <= player.y + player.height &&
-          ball.y + player.height >= player.y
-        ) {
+        if (ball.x <= 0 || ball.x >= canvas.width - ball.width)
           ball.dx = -ball.dx;
-          ball.dx *= 1.05; // Slight speed ramp
-        }
+
         if (
-          ball.x <= ai.x + ai.width &&
-          ball.x + ball.width >= ai.x &&
           ball.y <= ai.y + ai.height &&
-          ball.y + ai.height >= ai.y
+          ball.y + ball.height >= ai.y &&
+          ball.x <= ai.x + ai.width &&
+          ball.x + ball.width >= ai.x
         ) {
-          ball.dx = -ball.dx;
-          ball.dx *= 1.05;
+          ball.dy = -ball.dy;
+          ball.dy *= 1.05;
+        }
+        if (
+          ball.y <= player.y + player.height &&
+          ball.y + player.height >= player.y &&
+          ball.x <= player.x + player.width &&
+          ball.x + ball.width >= player.x
+        ) {
+          ball.dy = -ball.dy;
+          ball.dy *= 1.05;
         }
 
-        // Scoring
-        if (ball.x < 0) {
-          aiScore++;
+        if (ball.y < 0) {
+          playerScore++;
           resetBall();
         }
-        if (ball.x > canvas.width) {
-          playerScore++;
+        if (ball.y > canvas.height) {
+          aiScore++;
           resetBall();
         }
       }
@@ -157,34 +264,70 @@
       function resetBall() {
         ball.x = canvas.width / 2;
         ball.y = canvas.height / 2;
-        ball.dx = -ball.dx;
-        ball.dy = Math.random() * 6 - 3; // Random vertical start
+        ball.dy = -ball.dy;
+        ball.dx = Math.random() * 6 - 3;
       }
 
-      // Draw everything
-      function draw() {
+      // Draw table
+      function drawTable() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        // Table lines
         ctx.strokeStyle = "#fff";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.moveTo(canvas.width / 2, 0);
-        ctx.lineTo(canvas.width / 2, canvas.height);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, canvas.height);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(canvas.width, 0);
+        ctx.lineTo(canvas.width, canvas.height);
         ctx.stroke();
 
-        // Dotted center line
-        for (let i = 0; i < canvas.height; i += 20) {
-          ctx.fillRect(canvas.width / 2 - 1, i, 2, 10);
+        for (let i = 0; i < canvas.width; i += 20) {
+          ctx.fillRect(i, canvas.height / 2 - 5, 10, 10);
         }
 
-        // Paddles
         ctx.fillStyle = "#fff";
         ctx.fillRect(player.x, player.y, player.width, player.height);
         ctx.fillRect(ai.x, ai.y, ai.width, ai.height);
 
-        // Ball
         ctx.fillRect(ball.x, ball.y, ball.width, ball.height);
+      }
+
+      // Draw Joystick (no outer border/stroke)
+      function drawJoystick() {
+        joystickCtx.clearRect(
+          0,
+          0,
+          joystickCanvas.width,
+          joystickCanvas.height
+        );
+
+        const alpha = joystick.active ? 1 : 0.3;
+        joystickCtx.globalAlpha = alpha;
+        // No outer stroke/border
+        joystickCtx.fillStyle = "#444";
+        joystickCtx.beginPath();
+        joystickCtx.arc(
+          joystick.x,
+          joystick.y,
+          joystick.maxOffset,
+          0,
+          Math.PI * 2
+        );
+        joystickCtx.fill();
+        joystickCtx.globalAlpha = 1;
+        joystickCtx.fillStyle = "#fff";
+        joystickCtx.beginPath();
+        joystickCtx.arc(
+          joystick.x + joystick.knobX,
+          joystick.y + joystick.knobY,
+          joystick.knobRadius,
+          0,
+          Math.PI * 2
+        );
+        joystickCtx.fill();
+        joystickCtx.globalAlpha = 1;
       }
 
       // Game loop
@@ -210,7 +353,8 @@
         updatePlayer();
         updateAI();
         updateBall();
-        draw();
+        drawTable();
+        drawJoystick();
 
         playerScoreEl.textContent = playerScore;
         aiScoreEl.textContent = aiScore;
@@ -221,7 +365,7 @@
         requestAnimationFrame(gameLoop);
       }
 
-      // Start game
+      // Start
       resetBall();
       gameLoop();
     </script>
